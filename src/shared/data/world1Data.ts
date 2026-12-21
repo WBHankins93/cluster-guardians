@@ -111,7 +111,7 @@ export const kubeSageDialogTree: Record<string, DialogNode> = {
   },
   "boss-complete": {
     id: "boss-complete",
-    text: "The Treant stands calm and Running. The corruption lifts from Namespace Forest. You are a true Cluster Guardian!\n\nWorld 1 complete. Greater challenges await in future sectors...",
+    text: "The Treant stands calm and Running. The corruption lifts from Namespace Forest. You are a true Cluster Guardian!\n\nWorld 1 complete. Sector 02 — Deployment Hills — is now unlocked. Travel there when you are ready to master replicas, selectors, and rollouts.",
     speaker: "Kube Sage",
   },
   // Progressive greetings so talking to the Sage again does not restart quest 1

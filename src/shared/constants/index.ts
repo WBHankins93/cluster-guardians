@@ -2,7 +2,7 @@
  * Game Constants
  */
 
-export const GAME_VERSION = "0.1.0";
+export const GAME_VERSION = "0.2.0";
 export const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:3001";
 
 export const XP_PER_LEVEL = 100;

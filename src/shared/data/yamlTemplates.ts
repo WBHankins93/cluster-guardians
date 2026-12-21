@@ -116,6 +116,130 @@ spec:
           cpu: "100m"`,
     editableFields: ["image", "command", "resources"],
   },
+
+  // Sector 02 templates
+  "dh-quest1-watchtower": {
+    questId: "dh-quest1",
+    name: "Watchtower Scale Template",
+    description: "Scale the Watchtower Deployment to 3 replicas",
+    yaml: `apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: watchtower
+  namespace: hills
+  labels:
+    app: watchtower
+spec:
+  replicas: 3  # Scale from 1 to 3
+  selector:
+    matchLabels:
+      app: watchtower
+  strategy:
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        app: watchtower
+    spec:
+      containers:
+        - name: sentry
+          image: nginx:latest
+          ports:
+            - containerPort: 80`,
+    editableFields: ["replicas"],
+  },
+  "dh-quest2-hill-scouts": {
+    questId: "dh-quest2",
+    name: "Hill Scouts Label Fix",
+    description: "Align Deployment selector and Pod template labels",
+    yaml: `apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hill-scouts
+  namespace: hills
+  labels:
+    app: scouts
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: scout  # Must match template labels below
+  strategy:
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        app: scout  # Was 'hillside' — now matches selector
+    spec:
+      containers:
+        - name: scout
+          image: busybox:latest
+          command: ["sh", "-c", "sleep 3600"]`,
+    editableFields: ["labels", "selector"],
+  },
+  "dh-quest3-signal-beacon": {
+    questId: "dh-quest3",
+    name: "Signal Beacon Rollout Fix",
+    description: "Fix the image and keep RollingUpdate strategy",
+    yaml: `apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: signal-beacon
+  namespace: hills
+  labels:
+    app: beacon
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: beacon
+  strategy:
+    type: RollingUpdate  # Keep RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        app: beacon
+    spec:
+      containers:
+        - name: beacon
+          image: nginx:latest  # Was invalid-beacon:corrupted
+          ports:
+            - containerPort: 8080`,
+    editableFields: ["image", "strategy"],
+  },
+  "dh-boss-replica-hydra": {
+    questId: "dh-boss",
+    name: "Replica Hydra Template",
+    description: "Fix replicas, labels, strategy, and image to defeat the Hydra",
+    yaml: `apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: replica-hydra
+  namespace: hills
+  labels:
+    app: hydra
+spec:
+  replicas: 4  # Was 1 — Hydra needs 4 heads
+  selector:
+    matchLabels:
+      app: hydra
+  strategy:
+    type: RollingUpdate  # Was Recreate
+  template:
+    metadata:
+      labels:
+        app: hydra  # Was 'serpent' — must match selector
+    spec:
+      containers:
+        - name: hydra
+          image: nginx:latest  # Was invalid-hydra:many-heads
+          ports:
+            - containerPort: 80`,
+    editableFields: ["replicas", "labels", "strategy", "image"],
+  },
 };
 
 /**

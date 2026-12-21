@@ -8,11 +8,12 @@ describe("ClusterSimulator", () => {
   });
 
   describe("Initial State", () => {
-    it("should initialize with default and forest namespaces", () => {
+    it("should initialize with default, forest, and hills namespaces", () => {
       const state = simulator.getState();
-      expect(state.namespaces).toHaveLength(2);
+      expect(state.namespaces).toHaveLength(3);
       expect(state.namespaces.map((ns) => ns.metadata.name)).toContain("default");
       expect(state.namespaces.map((ns) => ns.metadata.name)).toContain("forest");
+      expect(state.namespaces.map((ns) => ns.metadata.name)).toContain("hills");
     });
 
     it("should initialize with empty pods, services, and deployments", () => {
@@ -331,6 +332,81 @@ spec:
     it("should return false for non-existent pod", () => {
       const result = simulator.deleteResource("pod", "nonexistent", "default");
       expect(result).toBe(false);
+    });
+  });
+
+  describe("Deployments (Sector 02)", () => {
+    it("should create managed pods when applying a Deployment", () => {
+      simulator.applyYAML(`
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: watchtower
+  namespace: hills
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: watchtower
+  template:
+    metadata:
+      labels:
+        app: watchtower
+    spec:
+      containers:
+        - name: sentry
+          image: nginx:latest
+`);
+
+      const state = simulator.getState();
+      expect(state.deployments).toHaveLength(1);
+      expect(state.deployments[0].status?.readyReplicas).toBe(3);
+      expect(state.pods.filter((p) => p.metadata.namespace === "hills")).toHaveLength(3);
+    });
+
+    it("should not create pods when selector mismatches template labels", () => {
+      simulator.loadScenario("world2-quest2");
+      const state = simulator.getState();
+      expect(state.deployments[0].metadata.name).toBe("hill-scouts");
+      expect(state.deployments[0].status?.readyReplicas).toBe(0);
+      expect(state.pods).toHaveLength(0);
+      expect(state.deployments[0].status?.message).toMatch(/selector/i);
+    });
+
+    it("should scale a Deployment and resync pods", () => {
+      simulator.loadScenario("world2-quest1");
+      expect(simulator.getState().deployments[0].spec.replicas).toBe(1);
+
+      simulator.scaleDeployment("watchtower", 3, "hills");
+      const state = simulator.getState();
+      expect(state.deployments[0].spec.replicas).toBe(3);
+      expect(state.deployments[0].status?.readyReplicas).toBe(3);
+      expect(state.pods).toHaveLength(3);
+    });
+
+    it("should load world2-quest3 with stalled invalid image", () => {
+      simulator.loadScenario("world2-quest3");
+      const state = simulator.getState();
+      expect(state.deployments[0].metadata.name).toBe("signal-beacon");
+      expect(state.pods[0].status?.phase).toBe("ImagePullBackOff");
+      expect(state.deployments[0].status?.readyReplicas).toBe(0);
+    });
+
+    it("should load world2-boss with mismatched hydra", () => {
+      simulator.loadScenario("world2-boss");
+      const state = simulator.getState();
+      expect(state.deployments[0].metadata.name).toBe("replica-hydra");
+      expect(state.deployments[0].spec.replicas).toBe(1);
+      expect(state.deployments[0].spec.strategy?.type).toBe("Recreate");
+      expect(state.pods).toHaveLength(0);
+    });
+
+    it("should delete a Deployment and its managed pods", () => {
+      simulator.loadScenario("world2-quest1");
+      expect(simulator.deleteResource("deployment", "watchtower", "hills")).toBe(true);
+      const state = simulator.getState();
+      expect(state.deployments).toHaveLength(0);
+      expect(state.pods).toHaveLength(0);
     });
   });
 });

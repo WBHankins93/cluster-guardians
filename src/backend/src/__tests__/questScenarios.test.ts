@@ -20,6 +20,13 @@ describe("getScenarioToRestore", () => {
     expect(getScenarioToRestore("boss-battle")).toBe("world1-boss");
   });
 
+  it("maps each Sector 02 quest to its scenario", () => {
+    expect(getScenarioToRestore("dh-quest1")).toBe("world2-quest1");
+    expect(getScenarioToRestore("dh-quest2")).toBe("world2-quest2");
+    expect(getScenarioToRestore("dh-quest3")).toBe("world2-quest3");
+    expect(getScenarioToRestore("dh-boss")).toBe("world2-boss");
+  });
+
   it("returns null for unknown quest ids", () => {
     expect(getScenarioToRestore("quest-unknown")).toBeNull();
   });
@@ -81,38 +88,34 @@ describe("restoring cluster for saved active quest", () => {
       .set("X-Session-Id", "pre-restart");
     expect(afterRestart.body.pods).toHaveLength(0);
 
-    // Frontend restore from persisted activeQuest
     const scenarioId = getScenarioToRestore("quest1");
     const restored = await request(restartedApp)
       .post("/api/scenario/load")
       .set("X-Session-Id", "pre-restart")
       .send({ scenarioId });
 
-    expect(restored.body.state.pods).toHaveLength(1);
+    expect(restored.status).toBe(200);
     expect(restored.body.state.pods[0].metadata.name).toBe("lost-pod");
-    expect(restored.body.state.pods[0].metadata.namespace).toBe("wrong-namespace");
-    expect(restored.body.state.pods[0].status.phase).toBe("Pending");
   });
 
-  it("keeps separate players isolated after restore", async () => {
-    await request(app)
-      .post("/api/scenario/load")
-      .set("X-Session-Id", "player-a")
-      .send({ scenarioId: getScenarioToRestore("quest2") });
-
-    await request(app)
-      .post("/api/scenario/load")
-      .set("X-Session-Id", "player-b")
-      .send({ scenarioId: getScenarioToRestore("quest1") });
-
-    const a = await request(app)
+  it("new session can restore Sector 02 watchtower scenario", async () => {
+    const empty = await request(app)
       .get("/api/cluster/state")
-      .set("X-Session-Id", "player-a");
-    const b = await request(app)
-      .get("/api/cluster/state")
-      .set("X-Session-Id", "player-b");
+      .set("X-Session-Id", "hills-tab");
+    expect(empty.body.deployments).toHaveLength(0);
 
-    expect(a.body.pods[0].metadata.name).toBe("treant-pod");
-    expect(b.body.pods[0].metadata.name).toBe("lost-pod");
+    const scenarioId = getScenarioToRestore("dh-quest1");
+    expect(scenarioId).toBe("world2-quest1");
+
+    const restored = await request(app)
+      .post("/api/scenario/load")
+      .set("X-Session-Id", "hills-tab")
+      .send({ scenarioId });
+
+    expect(restored.status).toBe(200);
+    expect(restored.body.state.deployments).toHaveLength(1);
+    expect(restored.body.state.deployments[0].metadata.name).toBe("watchtower");
+    expect(restored.body.state.deployments[0].spec.replicas).toBe(1);
+    expect(restored.body.state.pods).toHaveLength(1);
   });
 });

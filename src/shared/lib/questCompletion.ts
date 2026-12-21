@@ -89,6 +89,88 @@ export function evaluateQuestCompletion(
     }
   }
 
+  // --- Sector 02: Deployment Hills ---
+
+  if (quest.id === "dh-quest1") {
+    const deploy = clusterState.deployments.find(
+      (d) => d.metadata.name === "watchtower" && d.metadata.namespace === "hills"
+    );
+    if (
+      deploy &&
+      deploy.spec.replicas === 3 &&
+      (deploy.status?.readyReplicas || 0) >= 3
+    ) {
+      completedObjectiveIds.push("dh-obj1-3", "dh-obj1-4");
+      return { isComplete: true, completedObjectiveIds };
+    }
+  }
+
+  if (quest.id === "dh-quest2") {
+    const deploy = clusterState.deployments.find(
+      (d) => d.metadata.name === "hill-scouts" && d.metadata.namespace === "hills"
+    );
+    if (deploy) {
+      const selector = deploy.spec.selector?.matchLabels || {};
+      const templateLabels = deploy.spec.template?.metadata?.labels || {};
+      const labelsOk = Object.keys(selector).every(
+        (key) => templateLabels[key] === selector[key]
+      );
+      const readyOk =
+        deploy.spec.replicas >= 2 && (deploy.status?.readyReplicas || 0) >= 2;
+
+      if (labelsOk && readyOk) {
+        completedObjectiveIds.push("dh-obj2-3", "dh-obj2-4");
+        return { isComplete: true, completedObjectiveIds };
+      }
+    }
+  }
+
+  if (quest.id === "dh-quest3") {
+    const deploy = clusterState.deployments.find(
+      (d) => d.metadata.name === "signal-beacon" && d.metadata.namespace === "hills"
+    );
+    if (deploy) {
+      const image = deploy.spec.template?.spec?.containers?.[0]?.image || "";
+      const imageOk = !!image && !image.includes("invalid") && !image.includes("notfound");
+      const strategyOk =
+        !deploy.spec.strategy?.type || deploy.spec.strategy.type === "RollingUpdate";
+      const readyOk =
+        deploy.spec.replicas >= 2 && (deploy.status?.readyReplicas || 0) >= 2;
+
+      if (imageOk && strategyOk && readyOk) {
+        completedObjectiveIds.push("dh-obj3-3", "dh-obj3-4");
+        return { isComplete: true, completedObjectiveIds };
+      }
+    }
+  }
+
+  if (quest.id === "dh-boss") {
+    const deploy = clusterState.deployments.find(
+      (d) => d.metadata.name === "replica-hydra" && d.metadata.namespace === "hills"
+    );
+
+    if (deploy) {
+      const replicasOk = deploy.spec.replicas === 4;
+      const selector = deploy.spec.selector?.matchLabels || {};
+      const templateLabels = deploy.spec.template?.metadata?.labels || {};
+      const labelsOk =
+        Object.keys(selector).length > 0 &&
+        Object.keys(selector).every((key) => templateLabels[key] === selector[key]);
+      const image = deploy.spec.template?.spec?.containers?.[0]?.image || "";
+      const imageOk = !!image && !image.includes("invalid") && !image.includes("notfound");
+      const strategyOk = deploy.spec.strategy?.type === "RollingUpdate";
+      const readyOk = (deploy.status?.readyReplicas || 0) >= 4;
+
+      if (replicasOk) completedObjectiveIds.push("dh-obj-boss-1");
+      if (labelsOk) completedObjectiveIds.push("dh-obj-boss-2");
+      if (strategyOk && imageOk) completedObjectiveIds.push("dh-obj-boss-3");
+
+      if (replicasOk && labelsOk && strategyOk && imageOk && readyOk) {
+        return { isComplete: true, completedObjectiveIds };
+      }
+    }
+  }
+
   return { isComplete: false, completedObjectiveIds };
 }
 
@@ -132,6 +214,39 @@ export function evaluateCommandObjective(
       normalized.includes("logs")
     ) {
       return "obj-boss-investigate";
+    }
+  }
+
+  if (questId === "dh-quest1") {
+    if (
+      (normalized.includes("describe") && normalized.includes("deploy")) ||
+      (normalized.includes("get") && normalized.includes("deploy"))
+    ) {
+      return "dh-obj1-2";
+    }
+  }
+
+  if (questId === "dh-quest2") {
+    if (normalized.includes("describe") && normalized.includes("deploy")) {
+      return "dh-obj2-2";
+    }
+  }
+
+  if (questId === "dh-quest3") {
+    if (
+      (normalized.includes("describe") && normalized.includes("deploy")) ||
+      (normalized.includes("get") && normalized.includes("deploy"))
+    ) {
+      return "dh-obj3-2";
+    }
+  }
+
+  if (questId === "dh-boss") {
+    if (
+      (normalized.includes("describe") && normalized.includes("deploy")) ||
+      (normalized.includes("get") && normalized.includes("deploy"))
+    ) {
+      return "dh-obj-boss-investigate";
     }
   }
 

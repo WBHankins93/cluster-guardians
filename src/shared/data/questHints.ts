@@ -169,6 +169,201 @@ spec:
     - name: nginx
       image: nginx:latest`,
   },
+
+  // Sector 02: Deployment Hills
+  "dh-obj1-1": {
+    objectiveId: "dh-obj1-1",
+    hints: [
+      "Click the Watchtower entity in CLUSTER ENTITIES",
+      "It will tell you it only has one sentry",
+      "Listen for how many replicas the hills need",
+    ],
+  },
+  "dh-obj1-2": {
+    objectiveId: "dh-obj1-2",
+    hints: [
+      "Inspect the Deployment with kubectl",
+      "Run: kubectl get deployments -n hills",
+      "Or: kubectl describe deployment watchtower -n hills",
+      "Note the READY column — it should show 1/1",
+    ],
+    exampleCommands: [
+      "kubectl get deployments -n hills",
+      "kubectl describe deployment watchtower -n hills",
+    ],
+  },
+  "dh-obj1-3": {
+    objectiveId: "dh-obj1-3",
+    hints: [
+      "Scale the Deployment to 3 replicas",
+      "Option A: kubectl scale deployment watchtower --replicas=3 -n hills",
+      "Option B: Apply YAML with replicas: 3 from the template",
+    ],
+    exampleCommands: ["kubectl scale deployment watchtower --replicas=3 -n hills"],
+    exampleYaml: `apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: watchtower
+  namespace: hills
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: watchtower
+  template:
+    metadata:
+      labels:
+        app: watchtower
+    spec:
+      containers:
+        - name: sentry
+          image: nginx:latest`,
+  },
+  "dh-obj1-4": {
+    objectiveId: "dh-obj1-4",
+    hints: [
+      "Verify Ready replicas are 3",
+      "Run: kubectl get deployments -n hills",
+      "READY should show 3/3",
+      "You should also see three pods: watchtower-0, watchtower-1, watchtower-2",
+    ],
+    exampleCommands: ["kubectl get deployments -n hills", "kubectl get pods -n hills"],
+  },
+  "dh-obj2-1": {
+    objectiveId: "dh-obj2-1",
+    hints: [
+      "Click the Hill Scouts entity",
+      "They will explain the selector/template mismatch",
+    ],
+  },
+  "dh-obj2-2": {
+    objectiveId: "dh-obj2-2",
+    hints: [
+      "Describe the Deployment to compare Selector vs Pod Template Labels",
+      "Run: kubectl describe deployment hill-scouts -n hills",
+      "Selector wants app=scout but template has app=hillside",
+    ],
+    exampleCommands: ["kubectl describe deployment hill-scouts -n hills"],
+  },
+  "dh-obj2-3": {
+    objectiveId: "dh-obj2-3",
+    hints: [
+      "Load the Hill Scouts template in the YAML editor",
+      "Make selector.matchLabels and template.metadata.labels the same",
+      "Using app: scout on both is a valid fix",
+    ],
+    exampleYaml: `apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hill-scouts
+  namespace: hills
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: scout
+  template:
+    metadata:
+      labels:
+        app: scout
+    spec:
+      containers:
+        - name: scout
+          image: busybox:latest
+          command: ["sh", "-c", "sleep 3600"]`,
+  },
+  "dh-obj2-4": {
+    objectiveId: "dh-obj2-4",
+    hints: [
+      "Apply the fixed YAML",
+      "Ready replicas should become 2/2",
+      "Confirm with kubectl get deployments -n hills",
+    ],
+  },
+  "dh-obj3-1": {
+    objectiveId: "dh-obj3-1",
+    hints: [
+      "Click the Signal Beacon entity",
+      "It will mention a stalled RollingUpdate and bad image",
+    ],
+  },
+  "dh-obj3-2": {
+    objectiveId: "dh-obj3-2",
+    hints: [
+      "Inspect the Deployment: kubectl describe deployment signal-beacon -n hills",
+      "Look at StrategyType and the container Image",
+      "Pods will be in ImagePullBackOff until the image is fixed",
+    ],
+    exampleCommands: [
+      "kubectl describe deployment signal-beacon -n hills",
+      "kubectl get pods -n hills",
+    ],
+  },
+  "dh-obj3-3": {
+    objectiveId: "dh-obj3-3",
+    hints: [
+      "Replace invalid-beacon:corrupted with nginx:latest (or another valid image)",
+      "Keep strategy.type: RollingUpdate",
+      "Load the Signal Beacon template for a ready-made fix",
+    ],
+    exampleYaml: `apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: signal-beacon
+  namespace: hills
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: beacon
+  strategy:
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        app: beacon
+    spec:
+      containers:
+        - name: beacon
+          image: nginx:latest`,
+  },
+  "dh-obj3-4": {
+    objectiveId: "dh-obj3-4",
+    hints: [
+      "After applying, Ready should be 2/2",
+      "Pods should be Running, not ImagePullBackOff",
+    ],
+  },
+  "dh-obj-boss-investigate": {
+    objectiveId: "dh-obj-boss-investigate",
+    hints: [
+      "Describe the Replica Hydra: kubectl describe deployment replica-hydra -n hills",
+      "Note replicas, selector vs template labels, strategy, and image",
+    ],
+    exampleCommands: ["kubectl describe deployment replica-hydra -n hills"],
+  },
+  "dh-obj-boss-1": {
+    objectiveId: "dh-obj-boss-1",
+    hints: [
+      "Set replicas to 4 in the Deployment YAML",
+      "The Hydra currently only has 1 replica",
+    ],
+  },
+  "dh-obj-boss-2": {
+    objectiveId: "dh-obj-boss-2",
+    hints: [
+      "Selector looks for app: hydra but template has app: serpent",
+      "Make both labels match (app: hydra)",
+    ],
+  },
+  "dh-obj-boss-3": {
+    objectiveId: "dh-obj-boss-3",
+    hints: [
+      "Change strategy from Recreate to RollingUpdate",
+      "Replace invalid-hydra:many-heads with nginx:latest",
+      "Apply the full fixed YAML from the Replica Hydra template",
+    ],
+  },
 };
 
 /**
