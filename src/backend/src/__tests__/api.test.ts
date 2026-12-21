@@ -27,7 +27,7 @@ describe("API Endpoints", () => {
       const response = await request(app).get("/api/cluster/state");
 
       expect(response.status).toBe(200);
-      expect(response.body.namespaces).toHaveLength(2);
+      expect(response.body.namespaces).toHaveLength(3);
       expect(response.body.pods).toHaveLength(0);
       expect(response.body.services).toHaveLength(0);
       expect(response.body.deployments).toHaveLength(0);
@@ -396,6 +396,73 @@ spec:
         "-c",
         "echo Init complete",
       ]);
+    });
+
+    it("should complete Sector 02 quest 1 by scaling watchtower", async () => {
+      const sessionId = "sector02-scale";
+      await request(app)
+        .post("/api/scenario/load")
+        .set("X-Session-Id", sessionId)
+        .send({ scenarioId: "world2-quest1" });
+
+      const scale = await request(app)
+        .post("/api/kubectl")
+        .set("X-Session-Id", sessionId)
+        .send({
+          command: "kubectl scale deployment watchtower --replicas=3 -n hills",
+        });
+
+      expect(scale.status).toBe(200);
+      expect(scale.body.exitCode).toBe(0);
+      expect(scale.body.output).toContain("scaled");
+
+      const state = await request(app)
+        .get("/api/cluster/state")
+        .set("X-Session-Id", sessionId);
+      expect(state.body.deployments[0].spec.replicas).toBe(3);
+      expect(state.body.deployments[0].status.readyReplicas).toBe(3);
+      expect(state.body.pods).toHaveLength(3);
+    });
+
+    it("should complete Sector 02 quest 2 by fixing selector labels", async () => {
+      const sessionId = "sector02-selector";
+      await request(app)
+        .post("/api/scenario/load")
+        .set("X-Session-Id", sessionId)
+        .send({ scenarioId: "world2-quest2" });
+
+      const apply = await request(app)
+        .post("/api/kubectl/apply")
+        .set("X-Session-Id", sessionId)
+        .send({
+          yaml: `apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hill-scouts
+  namespace: hills
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: scout
+  template:
+    metadata:
+      labels:
+        app: scout
+    spec:
+      containers:
+        - name: scout
+          image: busybox:latest
+          command: ["sh", "-c", "sleep 3600"]`,
+        });
+
+      expect(apply.status).toBe(200);
+
+      const state = await request(app)
+        .get("/api/cluster/state")
+        .set("X-Session-Id", sessionId);
+      expect(state.body.deployments[0].status.readyReplicas).toBe(2);
+      expect(state.body.pods).toHaveLength(2);
     });
   });
 });

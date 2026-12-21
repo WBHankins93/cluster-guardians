@@ -10,6 +10,8 @@ import {
 } from "@/shared/types/game";
 import { ClusterState } from "@/shared/types/kubernetes";
 import { namespaceForestWorld } from "@/shared/data/world1Data";
+import { deploymentHillsWorld } from "@/shared/data/world2Data";
+import { WORLDS } from "@/shared/constants";
 
 interface GameStore extends GameState {
   // Cluster state
@@ -21,6 +23,7 @@ interface GameStore extends GameState {
   addItem: (item: any) => void;
   completeQuest: (questId: string) => void;
   unlockTitle: (title: string) => void;
+  setCurrentWorld: (worldId: string) => void;
 
   // Quest management
   setActiveQuest: (quest: Quest | undefined) => void;
@@ -52,23 +55,61 @@ const createInitialPlayer = (): Player => ({
   },
   xp: 0,
   level: 1,
-  currentWorld: "namespace-forest",
+  currentWorld: WORLDS.NAMESPACE_FOREST,
   inventory: [],
   titles: [],
   completedQuests: [],
 });
 
+const cloneWorld = (world: World, unlocked?: boolean): World => ({
+  ...world,
+  isUnlocked: unlocked ?? world.isUnlocked,
+  quests: world.quests.map((q) => ({
+    ...q,
+    objectives: q.objectives.map((o) => ({ ...o })),
+    isCompleted: false,
+    isActive: false,
+  })),
+  boss: world.boss ? { ...world.boss, phases: [...world.boss.phases] } : undefined,
+});
+
 const createInitialWorlds = (): World[] => [
-  {
-    ...namespaceForestWorld,
-    quests: namespaceForestWorld.quests.map((q) => ({
-      ...q,
-      objectives: q.objectives.map((o) => ({ ...o })),
-      isCompleted: false,
-      isActive: false,
-    })),
-  },
+  cloneWorld(namespaceForestWorld, true),
+  cloneWorld(deploymentHillsWorld, false),
 ];
+
+/**
+ * Merge saved worlds with the latest world definitions so new sectors appear
+ * for players who already have persisted progress from World 1 only.
+ */
+function mergeWorlds(saved: World[]): World[] {
+  const defaults = createInitialWorlds();
+  if (!saved || saved.length === 0) return defaults;
+
+  return defaults.map((defaultWorld) => {
+    const existing = saved.find((w) => w.id === defaultWorld.id);
+    if (!existing) return defaultWorld;
+
+    const questMap = new Map(existing.quests.map((q) => [q.id, q]));
+    return {
+      ...defaultWorld,
+      isUnlocked: existing.isUnlocked || defaultWorld.isUnlocked,
+      quests: defaultWorld.quests.map((dq) => {
+        const sq = questMap.get(dq.id);
+        if (!sq) return dq;
+        return {
+          ...dq,
+          isCompleted: sq.isCompleted,
+          isActive: sq.isActive,
+          objectives: dq.objectives.map((obj) => {
+            const savedObj = sq.objectives.find((o) => o.id === obj.id);
+            return savedObj ? { ...obj, isCompleted: savedObj.isCompleted } : obj;
+          }),
+        };
+      }),
+    };
+  });
+}
 
 const XP_PER_LEVEL = 100;
 
@@ -96,8 +137,18 @@ export const useGameStore = create<GameStore>()(
 
       initializeWorlds: () =>
         set((state) => {
-          if (state.worlds.length > 0) return state;
-          return { worlds: createInitialWorlds() };
+          const worlds = mergeWorlds(state.worlds);
+          // Unlock Sector 02 if World 1 boss already complete
+          const unlocked = worlds.map((w) => {
+            if (
+              w.id === WORLDS.DEPLOYMENT_HILLS &&
+              state.player.completedQuests.includes("boss-battle")
+            ) {
+              return { ...w, isUnlocked: true };
+            }
+            return w;
+          });
+          return { worlds: unlocked };
         }),
 
       // Player actions
@@ -131,12 +182,13 @@ export const useGameStore = create<GameStore>()(
             };
           }
 
-          const quest = findQuest(state.worlds, questId, state.activeQuest);
+          const worldsBase = mergeWorlds(
+            state.worlds.length > 0 ? state.worlds : createInitialWorlds()
+          );
+          const quest = findQuest(worldsBase, questId, state.activeQuest);
           if (!quest) return state;
 
-          const updatedWorlds = (
-            state.worlds.length > 0 ? state.worlds : createInitialWorlds()
-          ).map((world) => ({
+          const updatedWorlds = worldsBase.map((world) => ({
             ...world,
             quests: world.quests.map((q) =>
               q.id === questId
@@ -164,8 +216,16 @@ export const useGameStore = create<GameStore>()(
             player.titles = [...player.titles, quest.rewards.title];
           }
 
+          // Completing World 1 boss unlocks Sector 02
+          let worlds = updatedWorlds;
+          if (questId === "boss-battle") {
+            worlds = worlds.map((w) =>
+              w.id === WORLDS.DEPLOYMENT_HILLS ? { ...w, isUnlocked: true } : w
+            );
+          }
+
           return {
-            worlds: updatedWorlds,
+            worlds,
             player,
             activeQuest: undefined,
           };
@@ -181,25 +241,38 @@ export const useGameStore = create<GameStore>()(
           },
         })),
 
+      setCurrentWorld: (worldId) =>
+        set((state) => ({
+          player: {
+            ...state.player,
+            currentWorld: worldId,
+          },
+          // Clear active quest when switching sectors so the wrong scenario
+          // is not restored for the other world.
+          activeQuest: undefined,
+          currentDialog: undefined,
+        })),
+
       // Quest management
       setActiveQuest: (activeQuest) =>
         set((state) => {
-          const worlds = (state.worlds.length > 0 ? state.worlds : createInitialWorlds()).map(
-            (world) => ({
-              ...world,
-              quests: world.quests.map((q) => ({
-                ...q,
-                isActive: activeQuest ? q.id === activeQuest.id : false,
-              })),
-            })
-          );
+          const worlds = mergeWorlds(
+            state.worlds.length > 0 ? state.worlds : createInitialWorlds()
+          ).map((world) => ({
+            ...world,
+            quests: world.quests.map((q) => ({
+              ...q,
+              isActive: activeQuest ? q.id === activeQuest.id : false,
+            })),
+          }));
           return { activeQuest, worlds };
         }),
 
       updateQuestObjective: (questId, objectiveId, completed) =>
         set((state) => {
-          const worldsSource =
-            state.worlds.length > 0 ? state.worlds : createInitialWorlds();
+          const worldsSource = mergeWorlds(
+            state.worlds.length > 0 ? state.worlds : createInitialWorlds()
+          );
 
           const updatedWorlds = worldsSource.map((world) => ({
             ...world,

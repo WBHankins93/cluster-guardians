@@ -287,4 +287,52 @@ spec:
       expect(result.output).toContain("default-pod");
     });
   });
+
+  describe("scale and deployment commands (Sector 02)", () => {
+    beforeEach(() => {
+      simulator.loadScenario("world2-quest1");
+    });
+
+    it("should list deployments", () => {
+      const result = parser.execute("kubectl get deployments -n hills");
+      expect(result.exitCode).toBe(0);
+      expect(result.output).toContain("watchtower");
+      expect(result.output).toContain("1/1");
+    });
+
+    it("should describe a deployment with selector and strategy", () => {
+      const result = parser.execute("kubectl describe deployment watchtower -n hills");
+      expect(result.exitCode).toBe(0);
+      expect(result.output).toContain("watchtower");
+      expect(result.output).toContain("Selector:");
+      expect(result.output).toContain("StrategyType:");
+      expect(result.output).toContain("RollingUpdate");
+    });
+
+    it("should scale a deployment with --replicas", () => {
+      const result = parser.execute(
+        "kubectl scale deployment watchtower --replicas=3 -n hills"
+      );
+      expect(result.exitCode).toBe(0);
+      expect(result.output).toContain("scaled");
+
+      const state = simulator.getState();
+      expect(state.deployments[0].spec.replicas).toBe(3);
+      expect(state.deployments[0].status?.readyReplicas).toBe(3);
+    });
+
+    it("should scale with --replicas=N form", () => {
+      const result = parser.execute(
+        "kubectl scale deployment watchtower --replicas=2 -n hills"
+      );
+      expect(result.exitCode).toBe(0);
+      expect(simulator.getState().deployments[0].spec.replicas).toBe(2);
+    });
+
+    it("should error when --replicas is missing", () => {
+      const result = parser.execute("kubectl scale deployment watchtower -n hills");
+      expect(result.exitCode).toBe(1);
+      expect(result.output).toContain("--replicas");
+    });
+  });
 });

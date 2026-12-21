@@ -22,8 +22,10 @@ The game features a cyberpunk terminal aesthetic with:
 ### MVP (v0.1.0) - Complete
 - **Sector 01: Namespace Forest** - Master namespace isolation, pod lifecycle, and service discovery protocols
 
-### Planned Sectors
+### v0.2.0 - Complete
 - **Sector 02: Deployment Hills** - Replicas, labels/selectors, rollout strategies
+
+### Planned Sectors
 - **Sector 03: Service Docks** - ClusterIP, NodePort, LoadBalancer
 - **Sector 04: Ingress Canyon** - Ingress controllers, routing paths
 - **Sector 05: Storage Caverns** - PVCs, PVs, storage classes
@@ -178,6 +180,11 @@ npm run test:coverage
 | `world1-quest1` | Lost Pod | Pod in wrong namespace (Pending) |
 | `world1-quest2` | Treant Pod | CrashLoopBackOff due to invalid command |
 | `world1-quest3` | Service Mismatch | Service can't find pod (label mismatch) |
+| `world1-boss` | CrashLoop Treant | Invalid image, bad init, missing limits |
+| `world2-quest1` | Lonely Watchtower | Scale Deployment from 1 to 3 replicas |
+| `world2-quest2` | Broken Selector | Deployment selector ≠ template labels |
+| `world2-quest3` | Stalled Rollout | RollingUpdate stuck on bad image |
+| `world2-boss` | Replica Hydra | Replicas, labels, strategy, and image |
 
 ## Development
 
@@ -260,10 +267,11 @@ By completing the game, players will learn:
 - [x] Settings panel (Easy Mode)
 - [x] Comprehensive test suite (61 tests)
 
-### v0.2.0
-- [ ] Sector 02: Deployment Hills
-- [ ] Deployment scaling challenges
-- [ ] Replica management puzzles
+### v0.2.0 - COMPLETE
+- [x] Sector 02: Deployment Hills
+- [x] Deployment scaling challenges
+- [x] Replica management puzzles
+- [x] kubectl scale + Deployment pod sync in simulator
 
 ### v0.3.0
 - [ ] Sector 03: Service Docks

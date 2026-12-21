@@ -116,6 +116,14 @@ export interface ContainerStatus {
   };
 }
 
+export interface DeploymentStrategy {
+  type?: "RollingUpdate" | "Recreate";
+  rollingUpdate?: {
+    maxUnavailable?: number | string;
+    maxSurge?: number | string;
+  };
+}
+
 export interface Deployment {
   apiVersion: string;
   kind: "Deployment";
@@ -129,6 +137,7 @@ export interface Deployment {
     selector: {
       matchLabels: Labels;
     };
+    strategy?: DeploymentStrategy;
     template: {
       metadata: {
         labels: Labels;
@@ -143,6 +152,13 @@ export interface Deployment {
     readyReplicas?: number;
     replicas?: number;
     updatedReplicas?: number;
+    message?: string;
+    conditions?: Array<{
+      type: string;
+      status: "True" | "False" | "Unknown";
+      reason?: string;
+      message?: string;
+    }>;
   };
 }
 

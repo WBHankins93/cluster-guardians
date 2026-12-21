@@ -45,6 +45,16 @@ export class ClusterSimulator {
             phase: "Active",
           },
         },
+        {
+          apiVersion: "v1",
+          kind: "Namespace",
+          metadata: {
+            name: "hills",
+          },
+          status: {
+            phase: "Active",
+          },
+        },
       ],
       pods: [],
       deployments: [],
@@ -233,6 +243,129 @@ export class ClusterSimulator {
         },
       ];
     });
+
+    // World 2 Quest 1: Lonely Watchtower — needs scaling from 1 to 3
+    this.scenarios.set("world2-quest1", () => {
+      this.applyDeployment({
+        apiVersion: "apps/v1",
+        kind: "Deployment",
+        metadata: {
+          name: "watchtower",
+          namespace: "hills",
+          labels: { app: "watchtower" },
+        },
+        spec: {
+          replicas: 1,
+          selector: { matchLabels: { app: "watchtower" } },
+          strategy: { type: "RollingUpdate" },
+          template: {
+            metadata: { labels: { app: "watchtower" } },
+            spec: {
+              containers: [
+                {
+                  name: "sentry",
+                  image: "nginx:latest",
+                  ports: [{ containerPort: 80 }],
+                },
+              ],
+            },
+          },
+        },
+      });
+    });
+
+    // World 2 Quest 2: Selector mismatch between Deployment selector and pod template
+    this.scenarios.set("world2-quest2", () => {
+      this.applyDeployment({
+        apiVersion: "apps/v1",
+        kind: "Deployment",
+        metadata: {
+          name: "hill-scouts",
+          namespace: "hills",
+          labels: { app: "scouts" },
+        },
+        spec: {
+          replicas: 2,
+          selector: { matchLabels: { app: "scout" } },
+          strategy: { type: "RollingUpdate" },
+          template: {
+            metadata: { labels: { app: "hillside" } }, // mismatch!
+            spec: {
+              containers: [
+                {
+                  name: "scout",
+                  image: "busybox:latest",
+                  command: ["sh", "-c", "sleep 3600"],
+                },
+              ],
+            },
+          },
+        },
+      });
+    });
+
+    // World 2 Quest 3: Stalled RollingUpdate due to invalid image
+    this.scenarios.set("world2-quest3", () => {
+      this.applyDeployment({
+        apiVersion: "apps/v1",
+        kind: "Deployment",
+        metadata: {
+          name: "signal-beacon",
+          namespace: "hills",
+          labels: { app: "beacon" },
+        },
+        spec: {
+          replicas: 2,
+          selector: { matchLabels: { app: "beacon" } },
+          strategy: {
+            type: "RollingUpdate",
+            rollingUpdate: { maxUnavailable: 1, maxSurge: 1 },
+          },
+          template: {
+            metadata: { labels: { app: "beacon" } },
+            spec: {
+              containers: [
+                {
+                  name: "beacon",
+                  image: "invalid-beacon:corrupted",
+                  ports: [{ containerPort: 8080 }],
+                },
+              ],
+            },
+          },
+        },
+      });
+    });
+
+    // World 2 Boss: Replica Hydra — replicas, labels, strategy, and image all broken
+    this.scenarios.set("world2-boss", () => {
+      this.applyDeployment({
+        apiVersion: "apps/v1",
+        kind: "Deployment",
+        metadata: {
+          name: "replica-hydra",
+          namespace: "hills",
+          labels: { app: "hydra" },
+        },
+        spec: {
+          replicas: 1,
+          selector: { matchLabels: { app: "hydra" } },
+          strategy: { type: "Recreate" },
+          template: {
+            metadata: { labels: { app: "serpent" } }, // mismatch
+            spec: {
+              containers: [
+                {
+                  name: "hydra",
+                  image: "invalid-hydra:many-heads",
+                  ports: [{ containerPort: 80 }],
+                },
+              ],
+            },
+          },
+        },
+      });
+    });
   }
 
   /**
@@ -408,7 +541,107 @@ export class ClusterSimulator {
     };
   }
 
+  private labelsMatch(required: Record<string, string>, actual: Record<string, string> = {}): boolean {
+    return Object.keys(required).every((key) => actual[key] === required[key]);
+  }
+
+  private selectorMatchesTemplate(deployment: Deployment): boolean {
+    const matchLabels = deployment.spec.selector?.matchLabels || {};
+    const templateLabels = deployment.spec.template?.metadata?.labels || {};
+    return this.labelsMatch(matchLabels, templateLabels);
+  }
+
+  private removeManagedPods(deploymentName: string, namespace: string): void {
+    this.state.pods = this.state.pods.filter(
+      (p) =>
+        !(
+          p.metadata.namespace === namespace &&
+          p.metadata.labels?.["app.kubernetes.io/managed-by"] === "deployment" &&
+          p.metadata.labels?.["app.kubernetes.io/instance"] === deploymentName
+        )
+    );
+  }
+
+  private syncDeploymentPods(deployment: Deployment): void {
+    const name = deployment.metadata.name;
+    const namespace = deployment.metadata.namespace || "default";
+    const replicas = Math.max(0, deployment.spec.replicas ?? 0);
+
+    this.removeManagedPods(name, namespace);
+
+    if (!this.selectorMatchesTemplate(deployment)) {
+      deployment.status = {
+        replicas: 0,
+        readyReplicas: 0,
+        availableReplicas: 0,
+        updatedReplicas: 0,
+        message:
+          "selector does not match template labels — Deployment cannot create pods",
+        conditions: [
+          {
+            type: "Progressing",
+            status: "False",
+            reason: "SelectorMismatch",
+            message: "spec.selector does not match spec.template.metadata.labels",
+          },
+        ],
+      };
+      return;
+    }
+
+    const pods: Pod[] = [];
+    for (let i = 0; i < replicas; i++) {
+      const pod: Pod = {
+        apiVersion: "v1",
+        kind: "Pod",
+        metadata: {
+          name: `${name}-${i}`,
+          namespace,
+          labels: {
+            ...deployment.spec.template.metadata.labels,
+            "app.kubernetes.io/managed-by": "deployment",
+            "app.kubernetes.io/instance": name,
+          },
+        },
+        spec: {
+          containers: deployment.spec.template.spec.containers.map((c) => ({ ...c })),
+        },
+      };
+      pod.status = this.determinePodStatus(pod);
+      pods.push(pod);
+    }
+
+    this.state.pods.push(...pods);
+
+    const readyCount = pods.filter((p) => p.status?.phase === "Running").length;
+    deployment.status = {
+      replicas,
+      readyReplicas: readyCount,
+      availableReplicas: readyCount,
+      updatedReplicas: readyCount,
+      conditions: [
+        {
+          type: "Available",
+          status: readyCount === replicas && replicas > 0 ? "True" : "False",
+          reason: readyCount === replicas ? "MinimumReplicasAvailable" : "MinimumReplicasUnavailable",
+        },
+      ],
+    };
+  }
+
   private applyDeployment(deployment: Deployment): { message: string; resource: Deployment } {
+    if (!deployment.metadata.namespace) {
+      deployment.metadata.namespace = "default";
+    }
+    if (typeof deployment.spec.replicas !== "number") {
+      deployment.spec.replicas = 1;
+    }
+    if (!deployment.spec.strategy) {
+      deployment.spec.strategy = { type: "RollingUpdate" };
+    }
+
+    this.syncDeploymentPods(deployment);
+
     const existingIndex = this.state.deployments.findIndex(
       (d) =>
         d.metadata.name === deployment.metadata.name &&
@@ -421,13 +654,40 @@ export class ClusterSimulator {
         message: `deployment/${deployment.metadata.name} configured`,
         resource: deployment,
       };
-    } else {
-      this.state.deployments.push(deployment);
-      return {
-        message: `deployment/${deployment.metadata.name} created`,
-        resource: deployment,
-      };
     }
+
+    this.state.deployments.push(deployment);
+    return {
+      message: `deployment/${deployment.metadata.name} created`,
+      resource: deployment,
+    };
+  }
+
+  /**
+   * Scale a Deployment's replicas and resync managed pods.
+   */
+  public scaleDeployment(
+    name: string,
+    replicas: number,
+    namespace: string = "default"
+  ): Deployment {
+    const deployment = this.state.deployments.find(
+      (d) => d.metadata.name === name && d.metadata.namespace === namespace
+    );
+
+    if (!deployment) {
+      throw new Error(
+        `Error from server (NotFound): deployments.apps "${name}" not found`
+      );
+    }
+
+    if (!Number.isFinite(replicas) || replicas < 0) {
+      throw new Error('Invalid replicas value — must be a non-negative number');
+    }
+
+    deployment.spec.replicas = replicas;
+    this.syncDeploymentPods(deployment);
+    return deployment;
   }
 
   private applyService(service: Service): { message: string; resource: Service } {
@@ -529,6 +789,18 @@ export class ClusterSimulator {
         );
         if (podIndex >= 0) {
           this.state.pods.splice(podIndex, 1);
+          return true;
+        }
+        break;
+      case "deployment":
+      case "deployments":
+      case "deploy":
+        const deployIndex = this.state.deployments.findIndex(
+          (d) => d.metadata.name === name && d.metadata.namespace === namespace
+        );
+        if (deployIndex >= 0) {
+          this.removeManagedPods(name, namespace);
+          this.state.deployments.splice(deployIndex, 1);
           return true;
         }
         break;

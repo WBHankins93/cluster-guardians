@@ -5,7 +5,8 @@ import { useGameStore } from "@/lib/store";
 import { api } from "@/lib/api";
 import { Button, Badge, Card, CardHeader, CardTitle, CardContent, HelpIcon, TerminalCard } from "@/components/ui";
 import { Dialog } from "@/components/dialog";
-import { ClusterStateViewer, QuestTracker } from "@/components/game";
+import { ClusterStateViewer, QuestTracker, SectorSwitcher } from "@/components/game";
+import { WORLDS } from "@/shared/constants";
 import { NPCCard } from "@/components/npc";
 import { TerminalRift } from "@/components/terminal";
 import { OnboardingTutorial } from "@/components/tutorial";
@@ -113,7 +114,9 @@ export default function NamespaceForest() {
     const restoreClusterForSavedProgress = async () => {
       initializeWorlds();
       const quest = useGameStore.getState().activeQuest;
-      const scenarioId = getScenarioToRestore(quest?.id);
+      // Only restore World 1 scenarios while in Namespace Forest
+      const isWorld1Quest = quest?.id && !quest.id.startsWith("dh-");
+      const scenarioId = isWorld1Quest ? getScenarioToRestore(quest?.id) : null;
 
       try {
         if (scenarioId) {
@@ -406,7 +409,8 @@ export default function NamespaceForest() {
               &gt; Master namespace isolation, pod lifecycle, and service discovery protocols
             </p>
           </div>
-          <div className="flex items-center space-x-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <SectorSwitcher currentWorldId={WORLDS.NAMESPACE_FOREST} />
             <Button
               variant="ghost"
               size="sm"

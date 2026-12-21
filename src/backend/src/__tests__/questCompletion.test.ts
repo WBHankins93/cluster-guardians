@@ -5,6 +5,7 @@ import {
 import { Quest } from "../../../shared/types/game";
 import { ClusterState } from "../../../shared/types/kubernetes";
 import { world1Quests } from "../../../shared/data/world1Data";
+import { world2Quests } from "../../../shared/data/world2Data";
 
 function emptyState(): ClusterState {
   return {
@@ -19,7 +20,8 @@ function emptyState(): ClusterState {
 }
 
 function questById(id: string): Quest {
-  const quest = world1Quests.find((q) => q.id === id);
+  const quest =
+    world1Quests.find((q) => q.id === id) || world2Quests.find((q) => q.id === id);
   if (!quest) throw new Error(`Missing quest ${id}`);
   return JSON.parse(JSON.stringify(quest));
 }
@@ -217,5 +219,163 @@ describe("evaluateCommandObjective", () => {
     expect(
       evaluateCommandObjective("quest3", "kubectl describe pod web-pod -n forest", 0)
     ).toBe("obj3-3");
+  });
+
+  it("marks Sector 02 inspect objectives on deployment commands", () => {
+    expect(
+      evaluateCommandObjective(
+        "dh-quest1",
+        "kubectl describe deployment watchtower -n hills",
+        0
+      )
+    ).toBe("dh-obj1-2");
+    expect(
+      evaluateCommandObjective(
+        "dh-quest2",
+        "kubectl describe deployment hill-scouts -n hills",
+        0
+      )
+    ).toBe("dh-obj2-2");
+  });
+});
+
+describe("evaluateQuestCompletion Sector 02", () => {
+  it("completes dh-quest1 when watchtower has 3 ready replicas", () => {
+    const state = emptyState();
+    state.deployments = [
+      {
+        apiVersion: "apps/v1",
+        kind: "Deployment",
+        metadata: { name: "watchtower", namespace: "hills" },
+        spec: {
+          replicas: 3,
+          selector: { matchLabels: { app: "watchtower" } },
+          template: {
+            metadata: { labels: { app: "watchtower" } },
+            spec: { containers: [{ name: "sentry", image: "nginx:latest" }] },
+          },
+        },
+        status: { readyReplicas: 3, availableReplicas: 3, replicas: 3 },
+      },
+    ];
+
+    const result = evaluateQuestCompletion(questById("dh-quest1"), state);
+    expect(result.isComplete).toBe(true);
+    expect(result.completedObjectiveIds).toEqual(
+      expect.arrayContaining(["dh-obj1-3", "dh-obj1-4"])
+    );
+  });
+
+  it("completes dh-quest2 when selector matches template and ready", () => {
+    const state = emptyState();
+    state.deployments = [
+      {
+        apiVersion: "apps/v1",
+        kind: "Deployment",
+        metadata: { name: "hill-scouts", namespace: "hills" },
+        spec: {
+          replicas: 2,
+          selector: { matchLabels: { app: "scout" } },
+          template: {
+            metadata: { labels: { app: "scout" } },
+            spec: {
+              containers: [
+                {
+                  name: "scout",
+                  image: "busybox:latest",
+                  command: ["sh", "-c", "sleep 3600"],
+                },
+              ],
+            },
+          },
+        },
+        status: { readyReplicas: 2 },
+      },
+    ];
+
+    expect(evaluateQuestCompletion(questById("dh-quest2"), state).isComplete).toBe(
+      true
+    );
+  });
+
+  it("completes dh-quest3 when image fixed and RollingUpdate ready", () => {
+    const state = emptyState();
+    state.deployments = [
+      {
+        apiVersion: "apps/v1",
+        kind: "Deployment",
+        metadata: { name: "signal-beacon", namespace: "hills" },
+        spec: {
+          replicas: 2,
+          selector: { matchLabels: { app: "beacon" } },
+          strategy: { type: "RollingUpdate" },
+          template: {
+            metadata: { labels: { app: "beacon" } },
+            spec: { containers: [{ name: "beacon", image: "nginx:latest" }] },
+          },
+        },
+        status: { readyReplicas: 2 },
+      },
+    ];
+
+    expect(evaluateQuestCompletion(questById("dh-quest3"), state).isComplete).toBe(
+      true
+    );
+  });
+
+  it("completes dh-boss when all hydra conditions are met", () => {
+    const state = emptyState();
+    state.deployments = [
+      {
+        apiVersion: "apps/v1",
+        kind: "Deployment",
+        metadata: { name: "replica-hydra", namespace: "hills" },
+        spec: {
+          replicas: 4,
+          selector: { matchLabels: { app: "hydra" } },
+          strategy: { type: "RollingUpdate" },
+          template: {
+            metadata: { labels: { app: "hydra" } },
+            spec: { containers: [{ name: "hydra", image: "nginx:latest" }] },
+          },
+        },
+        status: { readyReplicas: 4 },
+      },
+    ];
+
+    const result = evaluateQuestCompletion(questById("dh-boss"), state);
+    expect(result.isComplete).toBe(true);
+    expect(result.completedObjectiveIds).toEqual(
+      expect.arrayContaining([
+        "dh-obj-boss-1",
+        "dh-obj-boss-2",
+        "dh-obj-boss-3",
+      ])
+    );
+  });
+
+  it("does not complete dh-boss with Recreate strategy", () => {
+    const state = emptyState();
+    state.deployments = [
+      {
+        apiVersion: "apps/v1",
+        kind: "Deployment",
+        metadata: { name: "replica-hydra", namespace: "hills" },
+        spec: {
+          replicas: 4,
+          selector: { matchLabels: { app: "hydra" } },
+          strategy: { type: "Recreate" },
+          template: {
+            metadata: { labels: { app: "hydra" } },
+            spec: { containers: [{ name: "hydra", image: "nginx:latest" }] },
+          },
+        },
+        status: { readyReplicas: 4 },
+      },
+    ];
+
+    expect(evaluateQuestCompletion(questById("dh-boss"), state).isComplete).toBe(
+      false
+    );
   });
 });

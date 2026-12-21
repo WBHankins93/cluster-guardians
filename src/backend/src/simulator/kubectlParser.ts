@@ -40,6 +40,8 @@ export class KubectlParser {
           return this.handleLogs(args);
         case "delete":
           return this.handleDelete(args);
+        case "scale":
+          return this.handleScale(args);
         case "apply":
           return { output: "Use /api/kubectl/apply endpoint for YAML", exitCode: 1 };
         default:
@@ -229,10 +231,66 @@ export class KubectlParser {
     };
   }
 
+  private handleScale(args: string[]): CommandResult {
+    if (args.length < 2) {
+      return {
+        output: "Error: resource type and name required",
+        exitCode: 1,
+      };
+    }
+
+    const resourceType = args[0];
+    const resourceName = args[1];
+    const namespace = this.extractFlag(args, "-n", "--namespace") || "default";
+    const replicasRaw = this.extractFlag(args, "--replicas");
+
+    if (!replicasRaw) {
+      return {
+        output: 'Error: required flag "--replicas" not set',
+        exitCode: 1,
+      };
+    }
+
+    const replicas = parseInt(replicasRaw, 10);
+    if (Number.isNaN(replicas)) {
+      return {
+        output: `Error: invalid replica count "${replicasRaw}"`,
+        exitCode: 1,
+      };
+    }
+
+    const kind = resourceType.toLowerCase();
+    if (kind !== "deployment" && kind !== "deployments" && kind !== "deploy") {
+      return {
+        output: `Error: scaling "${resourceType}" is not supported in this simulator`,
+        exitCode: 1,
+      };
+    }
+
+    try {
+      const deployment = this.simulator.scaleDeployment(resourceName, replicas, namespace);
+      return {
+        output: `deployment.apps/${deployment.metadata.name} scaled`,
+        exitCode: 0,
+      };
+    } catch (error) {
+      return {
+        output: error instanceof Error ? error.message : "Scale failed",
+        exitCode: 1,
+      };
+    }
+  }
+
   private extractFlag(args: string[], ...flags: string[]): string | null {
     for (let i = 0; i < args.length; i++) {
-      if (flags.includes(args[i]) && i + 1 < args.length) {
-        return args[i + 1];
+      const arg = args[i];
+      for (const flag of flags) {
+        if (arg === flag && i + 1 < args.length) {
+          return args[i + 1];
+        }
+        if (arg.startsWith(`${flag}=`)) {
+          return arg.substring(flag.length + 1);
+        }
       }
     }
     return null;
@@ -289,10 +347,21 @@ export class KubectlParser {
       };
     }
 
-    const header = "NAME       READY   UP-TO-DATE   AVAILABLE   AGE";
+    const nameWidth = Math.max(
+      20,
+      ...deployments.map((d) => d.metadata.name.length + 2)
+    );
+    const header =
+      "NAME".padEnd(nameWidth) + "READY   UP-TO-DATE   AVAILABLE   AGE";
     const rows = deployments.map((deploy) => {
       const ready = `${deploy.status?.readyReplicas || 0}/${deploy.spec.replicas}`;
-      return `${deploy.metadata.name.padEnd(11)}${ready.padEnd(8)}${deploy.spec.replicas.toString().padEnd(13)}${(deploy.status?.availableReplicas || 0).toString().padEnd(12)}1m`;
+      return (
+        deploy.metadata.name.padEnd(nameWidth) +
+        ready.padEnd(8) +
+        deploy.spec.replicas.toString().padEnd(13) +
+        (deploy.status?.availableReplicas || 0).toString().padEnd(12) +
+        "1m"
+      );
     });
 
     return {
@@ -322,6 +391,13 @@ export class KubectlParser {
 
     lines.push(`Name:         ${resource.metadata.name}`);
     lines.push(`Namespace:    ${resource.metadata.namespace || "N/A"}`);
+
+    if (resource.metadata.labels) {
+      const labelStr = Object.entries(resource.metadata.labels)
+        .map(([k, v]) => `${k}=${v}`)
+        .join(", ");
+      lines.push(`Labels:       ${labelStr}`);
+    }
 
     if (resource.kind === "Pod") {
       const pod = resource as Pod;
@@ -355,6 +431,54 @@ export class KubectlParser {
           }
         });
       }
+    }
+
+    if (resource.kind === "Deployment") {
+      const deploy = resource as Deployment;
+      lines.push(`Replicas:     ${deploy.spec.replicas} desired | ${deploy.status?.updatedReplicas || 0} updated | ${deploy.status?.readyReplicas || 0} ready | ${deploy.status?.availableReplicas || 0} available`);
+      lines.push(`StrategyType: ${deploy.spec.strategy?.type || "RollingUpdate"}`);
+
+      if (deploy.spec.strategy?.rollingUpdate) {
+        const ru = deploy.spec.strategy.rollingUpdate;
+        lines.push(`  MaxUnavailable: ${ru.maxUnavailable ?? 1}`);
+        lines.push(`  MaxSurge:       ${ru.maxSurge ?? 1}`);
+      }
+
+      const selector = deploy.spec.selector?.matchLabels || {};
+      lines.push(
+        `Selector:      ${Object.entries(selector)
+          .map(([k, v]) => `${k}=${v}`)
+          .join(",")}`
+      );
+
+      const templateLabels = deploy.spec.template?.metadata?.labels || {};
+      lines.push(
+        `Pod Template Labels: ${Object.entries(templateLabels)
+          .map(([k, v]) => `${k}=${v}`)
+          .join(",")}`
+      );
+
+      if (deploy.status?.message) {
+        lines.push(`Message:      ${deploy.status.message}`);
+      }
+
+      const containers = deploy.spec.template?.spec?.containers || [];
+      lines.push("\nPod Template Containers:");
+      containers.forEach((container) => {
+        lines.push(`  ${container.name}:`);
+        lines.push(`    Image: ${container.image}`);
+      });
+    }
+
+    if (resource.kind === "Service") {
+      const svc = resource as Service;
+      const selector = svc.spec.selector || {};
+      lines.push(
+        `Selector:     ${Object.entries(selector)
+          .map(([k, v]) => `${k}=${v}`)
+          .join(",")}`
+      );
+      lines.push(`Type:         ${svc.spec.type}`);
     }
 
     return lines.join("\n");
