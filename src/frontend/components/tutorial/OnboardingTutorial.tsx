@@ -122,6 +122,8 @@ export function OnboardingTutorial({ onComplete, onSkip }: OnboardingTutorialPro
 
   const handleSkip = () => {
     setShowTutorial(false);
+    // Persist skip so the tutorial does not return on reload
+    localStorage.setItem("cluster-guardians-tutorial-completed", "true");
     onSkip();
   };
 

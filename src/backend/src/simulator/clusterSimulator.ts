@@ -182,6 +182,57 @@ export class ClusterSimulator {
         },
       ];
     });
+
+    // World 1 Boss: CrashLoop Treant — invalid image, bad init command, missing limits
+    this.scenarios.set("world1-boss", () => {
+      this.state.pods = [
+        {
+          apiVersion: "v1",
+          kind: "Pod",
+          metadata: {
+            name: "crashloop-treant",
+            namespace: "forest",
+            labels: {
+              app: "treant-boss",
+            },
+          },
+          spec: {
+            initContainers: [
+              {
+                name: "root-init",
+                image: "busybox:latest",
+                command: ["invalid-command"],
+              },
+            ],
+            containers: [
+              {
+                name: "treant",
+                image: "invalid-treant:corrupted",
+                ports: [{ containerPort: 80 }],
+              },
+            ],
+          },
+          status: {
+            phase: "ImagePullBackOff",
+            reason: "ImagePullBackOff",
+            message: "Failed to pull image \"invalid-treant:corrupted\"",
+            containerStatuses: [
+              {
+                name: "treant",
+                ready: false,
+                restartCount: 0,
+                state: {
+                  waiting: {
+                    reason: "ImagePullBackOff",
+                    message: 'Failed to pull image "invalid-treant:corrupted"',
+                  },
+                },
+              },
+            ],
+          },
+        },
+      ];
+    });
   }
 
   /**
@@ -257,6 +308,16 @@ export class ClusterSimulator {
       pod.status = this.determinePodStatus(pod);
     }
 
+    // When the same pod name is applied in a new namespace (quest 1 intended fix),
+    // remove the stale copy so the player is not left with a duplicate Pending pod.
+    this.state.pods = this.state.pods.filter(
+      (p) =>
+        !(
+          p.metadata.name === pod.metadata.name &&
+          p.metadata.namespace !== pod.metadata.namespace
+        )
+    );
+
     // Update or create pod
     const existingIndex = this.state.pods.findIndex(
       (p) =>
@@ -280,8 +341,13 @@ export class ClusterSimulator {
   }
 
   private determinePodStatus(pod: Pod): Pod["status"] {
+    const allContainers = [
+      ...(pod.spec.initContainers || []),
+      ...pod.spec.containers,
+    ];
+
     // Check for bad commands
-    for (const container of pod.spec.containers) {
+    for (const container of allContainers) {
       if (container.command && container.command.includes("invalid-command")) {
         return {
           phase: "CrashLoopBackOff",
