@@ -1,102 +1,14 @@
 import request from "supertest";
-import express from "express";
-import cors from "cors";
-import { ClusterSimulator } from "../simulator/clusterSimulator";
-import { KubectlParser } from "../simulator/kubectlParser";
-
-// Create test app (similar to app.ts but without starting the server)
-function createTestApp() {
-  const app = express();
-  const clusterSimulator = new ClusterSimulator();
-  const kubectlParser = new KubectlParser(clusterSimulator);
-
-  app.use(cors());
-  app.use(express.json());
-
-  app.get("/api/health", (req, res) => {
-    res.json({
-      status: "ok",
-      version: "0.1.0",
-      timestamp: new Date().toISOString(),
-    });
-  });
-
-  app.get("/api/cluster/state", (req, res) => {
-    res.json(clusterSimulator.getState());
-  });
-
-  app.post("/api/cluster/reset", (req, res) => {
-    clusterSimulator.reset();
-    res.json({
-      message: "Cluster reset to initial state",
-      state: clusterSimulator.getState(),
-    });
-  });
-
-  app.post("/api/kubectl", (req, res) => {
-    const { command } = req.body;
-    if (!command || typeof command !== "string") {
-      return res.status(400).json({
-        error: "Command is required and must be a string",
-      });
-    }
-    try {
-      const result = kubectlParser.execute(command);
-      res.json(result);
-    } catch (error) {
-      res.status(500).json({
-        error: error instanceof Error ? error.message : "Unknown error",
-        exitCode: 1,
-      });
-    }
-  });
-
-  app.post("/api/kubectl/apply", (req, res) => {
-    const { yaml } = req.body;
-    if (!yaml || typeof yaml !== "string") {
-      return res.status(400).json({
-        error: "YAML content is required",
-      });
-    }
-    try {
-      const result = clusterSimulator.applyYAML(yaml);
-      res.json(result);
-    } catch (error) {
-      res.status(400).json({
-        error: error instanceof Error ? error.message : "Failed to apply YAML",
-        exitCode: 1,
-      });
-    }
-  });
-
-  app.post("/api/scenario/load", (req, res) => {
-    const { scenarioId } = req.body;
-    if (!scenarioId) {
-      return res.status(400).json({
-        error: "Scenario ID is required",
-      });
-    }
-    try {
-      clusterSimulator.loadScenario(scenarioId);
-      res.json({
-        message: `Scenario "${scenarioId}" loaded successfully`,
-        state: clusterSimulator.getState(),
-      });
-    } catch (error) {
-      res.status(404).json({
-        error: error instanceof Error ? error.message : "Scenario not found",
-      });
-    }
-  });
-
-  return app;
-}
+import { createApp } from "../app";
+import { SessionManager } from "../simulator/sessionManager";
 
 describe("API Endpoints", () => {
-  let app: express.Express;
+  let app: ReturnType<typeof createApp>;
+  let sessionManager: SessionManager;
 
   beforeEach(() => {
-    app = createTestApp();
+    sessionManager = new SessionManager();
+    app = createApp(sessionManager);
   });
 
   describe("GET /api/health", () => {
@@ -119,14 +31,17 @@ describe("API Endpoints", () => {
       expect(response.body.pods).toHaveLength(0);
       expect(response.body.services).toHaveLength(0);
       expect(response.body.deployments).toHaveLength(0);
+      expect(response.headers["x-session-id"]).toBeDefined();
     });
   });
 
   describe("POST /api/cluster/reset", () => {
     it("should reset cluster state", async () => {
-      // First, apply some changes
+      const sessionId = "reset-session";
+
       await request(app)
         .post("/api/kubectl/apply")
+        .set("X-Session-Id", sessionId)
         .send({
           yaml: `
 apiVersion: v1
@@ -141,12 +56,14 @@ spec:
 `,
         });
 
-      // Verify pod was created
-      let state = await request(app).get("/api/cluster/state");
+      let state = await request(app)
+        .get("/api/cluster/state")
+        .set("X-Session-Id", sessionId);
       expect(state.body.pods).toHaveLength(1);
 
-      // Reset
-      const response = await request(app).post("/api/cluster/reset");
+      const response = await request(app)
+        .post("/api/cluster/reset")
+        .set("X-Session-Id", sessionId);
 
       expect(response.status).toBe(200);
       expect(response.body.message).toBe("Cluster reset to initial state");
@@ -253,6 +170,16 @@ spec:
       expect(response.body.state.services).toHaveLength(1);
     });
 
+    it("should load world1-boss scenario", async () => {
+      const response = await request(app)
+        .post("/api/scenario/load")
+        .send({ scenarioId: "world1-boss" });
+
+      expect(response.status).toBe(200);
+      expect(response.body.state.pods[0].metadata.name).toBe("crashloop-treant");
+      expect(response.body.state.pods[0].status.phase).toBe("ImagePullBackOff");
+    });
+
     it("should return error for missing scenario ID", async () => {
       const response = await request(app).post("/api/scenario/load").send({});
 
@@ -270,27 +197,81 @@ spec:
     });
   });
 
-  describe("Integration Flow", () => {
-    it("should complete quest 1 workflow", async () => {
-      // Load quest 1 scenario
+  describe("Session isolation", () => {
+    it("should keep cluster state separate per session", async () => {
       await request(app)
         .post("/api/scenario/load")
+        .set("X-Session-Id", "player-a")
         .send({ scenarioId: "world1-quest1" });
 
-      // Check pod status
-      let pods = await request(app)
-        .post("/api/kubectl")
-        .send({ command: "kubectl get pods -n wrong-namespace" });
+      await request(app)
+        .post("/api/kubectl/apply")
+        .set("X-Session-Id", "player-b")
+        .send({
+          yaml: `
+apiVersion: v1
+kind: Pod
+metadata:
+  name: player-b-pod
+  namespace: forest
+spec:
+  containers:
+    - name: nginx
+      image: nginx:latest
+`,
+        });
 
-      // Pod should not be in forest yet
+      const stateA = await request(app)
+        .get("/api/cluster/state")
+        .set("X-Session-Id", "player-a");
+      const stateB = await request(app)
+        .get("/api/cluster/state")
+        .set("X-Session-Id", "player-b");
+
+      expect(stateA.body.pods).toHaveLength(1);
+      expect(stateA.body.pods[0].metadata.name).toBe("lost-pod");
+      expect(stateB.body.pods).toHaveLength(1);
+      expect(stateB.body.pods[0].metadata.name).toBe("player-b-pod");
+    });
+
+    it("should not reset another player's cluster when loading a scenario", async () => {
+      await request(app)
+        .post("/api/scenario/load")
+        .set("X-Session-Id", "player-a")
+        .send({ scenarioId: "world1-quest1" });
+
+      await request(app)
+        .post("/api/scenario/load")
+        .set("X-Session-Id", "player-b")
+        .send({ scenarioId: "world1-quest2" });
+
+      const stateA = await request(app)
+        .get("/api/cluster/state")
+        .set("X-Session-Id", "player-a");
+
+      expect(stateA.body.pods[0].metadata.name).toBe("lost-pod");
+    });
+  });
+
+  describe("Integration Flow", () => {
+    it("should complete quest 1 workflow with intended YAML apply", async () => {
+      const sessionId = "quest1-flow";
+
+      await request(app)
+        .post("/api/scenario/load")
+        .set("X-Session-Id", sessionId)
+        .send({ scenarioId: "world1-quest1" });
+
       let forestPods = await request(app)
         .post("/api/kubectl")
+        .set("X-Session-Id", sessionId)
         .send({ command: "kubectl get pods -n forest" });
       expect(forestPods.body.output).toBe("No resources found");
 
-      // Fix: Create pod in correct namespace
+      // Intended fix: apply corrected YAML (no manual delete required)
       await request(app)
         .post("/api/kubectl/apply")
+        .set("X-Session-Id", sessionId)
         .send({
           yaml: `
 apiVersion: v1
@@ -307,9 +288,18 @@ spec:
 `,
         });
 
-      // Verify pod is now running in forest
+      const state = await request(app)
+        .get("/api/cluster/state")
+        .set("X-Session-Id", sessionId);
+
+      // Stale Pending pod in wrong-namespace must be gone
+      expect(state.body.pods).toHaveLength(1);
+      expect(state.body.pods[0].metadata.namespace).toBe("forest");
+      expect(state.body.pods[0].status.phase).toBe("Running");
+
       forestPods = await request(app)
         .post("/api/kubectl")
+        .set("X-Session-Id", sessionId)
         .send({ command: "kubectl get pods -n forest" });
       expect(forestPods.body.exitCode).toBe(0);
       expect(forestPods.body.output).toContain("lost-pod");
@@ -317,20 +307,22 @@ spec:
     });
 
     it("should complete quest 2 workflow", async () => {
-      // Load quest 2 scenario
+      const sessionId = "quest2-flow";
+
       await request(app)
         .post("/api/scenario/load")
+        .set("X-Session-Id", sessionId)
         .send({ scenarioId: "world1-quest2" });
 
-      // Check pod is crashing
       let logs = await request(app)
         .post("/api/kubectl")
+        .set("X-Session-Id", sessionId)
         .send({ command: "kubectl logs treant-pod -n forest" });
       expect(logs.body.output).toContain("Error");
 
-      // Fix: Create pod with valid command
       await request(app)
         .post("/api/kubectl/apply")
+        .set("X-Session-Id", sessionId)
         .send({
           yaml: `
 apiVersion: v1
@@ -348,11 +340,62 @@ spec:
 `,
         });
 
-      // Verify pod is now running
       let pods = await request(app)
         .post("/api/kubectl")
+        .set("X-Session-Id", sessionId)
         .send({ command: "kubectl get pods -n forest" });
       expect(pods.body.output).toContain("Running");
+    });
+
+    it("should complete boss workflow with fixed YAML", async () => {
+      const sessionId = "boss-flow";
+
+      await request(app)
+        .post("/api/scenario/load")
+        .set("X-Session-Id", sessionId)
+        .send({ scenarioId: "world1-boss" });
+
+      await request(app)
+        .post("/api/kubectl/apply")
+        .set("X-Session-Id", sessionId)
+        .send({
+          yaml: `
+apiVersion: v1
+kind: Pod
+metadata:
+  name: crashloop-treant
+  namespace: forest
+  labels:
+    app: treant-boss
+spec:
+  initContainers:
+    - name: root-init
+      image: busybox:latest
+      command: ["sh", "-c", "echo Init complete"]
+  containers:
+    - name: treant
+      image: nginx:latest
+      ports:
+        - containerPort: 80
+      resources:
+        limits:
+          memory: "128Mi"
+          cpu: "100m"
+`,
+        });
+
+      const state = await request(app)
+        .get("/api/cluster/state")
+        .set("X-Session-Id", sessionId);
+
+      expect(state.body.pods[0].status.phase).toBe("Running");
+      expect(state.body.pods[0].spec.containers[0].image).toBe("nginx:latest");
+      expect(state.body.pods[0].spec.containers[0].resources.limits.memory).toBe("128Mi");
+      expect(state.body.pods[0].spec.initContainers[0].command).toEqual([
+        "sh",
+        "-c",
+        "echo Init complete",
+      ]);
     });
   });
 });

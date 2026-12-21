@@ -89,6 +89,33 @@ spec:
         - containerPort: 80`,
     editableFields: ["labels"],
   },
+  "boss-crashloop-treant": {
+    questId: "boss-battle",
+    name: "CrashLoop Treant Template",
+    description: "Fix the image, init command, and resource limits to defeat the boss",
+    yaml: `apiVersion: v1
+kind: Pod
+metadata:
+  name: crashloop-treant
+  namespace: forest
+  labels:
+    app: treant-boss
+spec:
+  initContainers:
+    - name: root-init
+      image: busybox:latest
+      command: ["sh", "-c", "echo 'Init complete'"]  # Replace invalid-command
+  containers:
+    - name: treant
+      image: nginx:latest  # Replace invalid-treant:corrupted
+      ports:
+        - containerPort: 80
+      resources:
+        limits:
+          memory: "128Mi"
+          cpu: "100m"`,
+    editableFields: ["image", "command", "resources"],
+  },
 };
 
 /**

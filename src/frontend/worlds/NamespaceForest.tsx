@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useGameStore } from "@/lib/store";
 import { api } from "@/lib/api";
 import { Button, Badge, Card, CardHeader, CardTitle, CardContent, HelpIcon, TerminalCard } from "@/components/ui";
@@ -15,16 +15,42 @@ import { QuestHints } from "@/components/quest";
 import { CommandInput, CommandHistory } from "@/components/command";
 import { SettingsPanel } from "@/components/settings";
 import { getSettings } from "@/lib/settings";
-import { DialogNode, NPC, Quest, TerminalRift as TerminalRiftType } from "@/shared/types/game";
+import { DialogNode, NPC, TerminalRift as TerminalRiftType } from "@/shared/types/game";
+import { ClusterState } from "@/shared/types/kubernetes";
 import {
   namespaceForestWorld,
   kubeSageDialogTree,
   lostPodDialog,
   treantPodDialog,
   serviceGuardianDialog,
+  getKubeSageDialogId,
 } from "@/shared/data/world1Data";
 import { getAvailableRifts } from "@/shared/data/terminalRiftChallenges";
+import {
+  evaluateQuestCompletion,
+  evaluateCommandObjective,
+} from "@/shared/lib/questCompletion";
 import { formatError } from "@/lib/errorTranslator";
+
+const SCENARIO_BY_QUEST: Record<string, string> = {
+  quest1: "world1-quest1",
+  quest2: "world1-quest2",
+  quest3: "world1-quest3",
+  "boss-battle": "world1-boss",
+};
+
+const COMPLETION_DIALOG_BY_QUEST: Record<string, string> = {
+  quest1: "quest1-complete",
+  quest2: "quest2-complete",
+  quest3: "quest3-complete",
+  "boss-battle": "boss-complete",
+};
+
+const TALK_OBJECTIVE_BY_NPC: Record<string, { questId: string; objectiveId: string }> = {
+  "lost-pod": { questId: "quest1", objectiveId: "obj1-1" },
+  "treant-pod": { questId: "quest2", objectiveId: "obj2-1" },
+  "service-guardian": { questId: "quest3", objectiveId: "obj3-1" },
+};
 
 export default function NamespaceForest() {
   const {
@@ -38,7 +64,7 @@ export default function NamespaceForest() {
     gainXP,
     updateQuestObjective,
     completeQuest,
-    worlds,
+    initializeWorlds,
   } = useGameStore();
 
   const [npcs] = useState(namespaceForestWorld.npcs);
@@ -56,6 +82,12 @@ export default function NamespaceForest() {
   const [showSettings, setShowSettings] = useState(false);
   const [commandHistory, setCommandHistory] = useState<string[]>([]);
   const [easyMode, setEasyMode] = useState(false);
+  const completingQuestRef = useRef<string | null>(null);
+
+  // Ensure worlds are initialized (needed after persist rehydrate edge cases)
+  useEffect(() => {
+    initializeWorlds();
+  }, [initializeWorlds]);
 
   // Update available rifts when quests complete
   useEffect(() => {
@@ -81,12 +113,14 @@ export default function NamespaceForest() {
     loadClusterState();
   }, []);
 
-  const loadClusterState = async () => {
+  const loadClusterState = async (): Promise<ClusterState | null> => {
     try {
       const state = await api.getClusterState();
       setClusterState(state);
+      return state;
     } catch (error) {
       console.error("Failed to load cluster state:", error);
+      return null;
     }
   };
 
@@ -99,10 +133,80 @@ export default function NamespaceForest() {
     }
   };
 
+  const handleDialogAction = useCallback(
+    (action: { type: string; payload?: any }) => {
+      switch (action.type) {
+        case "start-quest": {
+          const questId = action.payload?.questId as string | undefined;
+          if (!questId) return;
+
+          // Never restart a completed quest or reload an already-active quest
+          if (player.completedQuests.includes(questId)) {
+            return;
+          }
+          if (activeQuest?.id === questId) {
+            return;
+          }
+
+          const quest = quests.find((q) => q.id === questId);
+          if (!quest) return;
+
+          // Fresh copy of objectives for the active tracker
+          setActiveQuest({
+            ...quest,
+            isActive: true,
+            isCompleted: false,
+            objectives: quest.objectives.map((o) => ({ ...o, isCompleted: false })),
+          });
+          completingQuestRef.current = null;
+
+          const scenarioId = SCENARIO_BY_QUEST[questId];
+          if (scenarioId) {
+            loadScenario(scenarioId);
+          }
+          break;
+        }
+      }
+    },
+    [activeQuest?.id, player.completedQuests, quests, setActiveQuest]
+  );
+
+  const showKubeSageDialog = useCallback(
+    (nodeId: string) => {
+      const sage = npcs.find((n) => n.id === "kube-sage");
+      const dialog = kubeSageDialogTree[nodeId];
+      if (!sage || !dialog) return;
+      setActiveNPC(sage);
+      setCurrentDialog(dialog);
+      if (dialog.action) {
+        handleDialogAction(dialog.action);
+      }
+    },
+    [npcs, setCurrentDialog, handleDialogAction]
+  );
+
   // Handle NPC interaction
   const handleNPCClick = (npc: NPC) => {
     setActiveNPC(npc);
+
+    if (npc.id === "kube-sage") {
+      const dialogId = getKubeSageDialogId(player.completedQuests, activeQuest?.id);
+      const dialog = kubeSageDialogTree[dialogId] || npc.dialogTree;
+      setCurrentDialog(dialog);
+      return;
+    }
+
     setCurrentDialog(npc.dialogTree);
+
+    // Mark talk-to-npc objectives
+    const talkObjective = TALK_OBJECTIVE_BY_NPC[npc.id];
+    if (
+      talkObjective &&
+      activeQuest?.id === talkObjective.questId &&
+      !player.completedQuests.includes(talkObjective.questId)
+    ) {
+      updateQuestObjective(talkObjective.questId, talkObjective.objectiveId, true);
+    }
   };
 
   // Handle dialog choices
@@ -110,7 +214,6 @@ export default function NamespaceForest() {
     (nextNodeId: string) => {
       if (!activeNPC) return;
 
-      // Get dialog trees based on NPC
       let dialogTree: Record<string, DialogNode> = {};
       switch (activeNPC.id) {
         case "kube-sage":
@@ -129,48 +232,50 @@ export default function NamespaceForest() {
 
       const nextDialog = dialogTree[nextNodeId];
       if (nextDialog) {
-        // Handle actions
         if (nextDialog.action) {
           handleDialogAction(nextDialog.action);
         }
-
         setCurrentDialog(nextDialog);
       } else {
-        // End of dialog
         setCurrentDialog(undefined);
         setActiveNPC(null);
       }
     },
-    [activeNPC]
+    [activeNPC, handleDialogAction, setCurrentDialog]
   );
 
-  const handleDialogAction = (action: any) => {
-    switch (action.type) {
-      case "start-quest":
-        const questId = action.payload.questId;
-        const quest = quests.find((q) => q.id === questId);
-        if (quest) {
-          setActiveQuest({ ...quest, isActive: true });
+  const finishQuestIfComplete = useCallback(
+    (state: ClusterState | null) => {
+      const quest = useGameStore.getState().activeQuest;
+      if (!quest || !state) return;
+      if (completingQuestRef.current === quest.id) return;
+      if (useGameStore.getState().player.completedQuests.includes(quest.id)) return;
 
-          // Load appropriate scenario
-          if (questId === "quest1") {
-            loadScenario("world1-quest1");
-          } else if (questId === "quest2") {
-            loadScenario("world1-quest2");
-          } else if (questId === "quest3") {
-            loadScenario("world1-quest3");
-          }
-        }
-        break;
-    }
-  };
+      const result = evaluateQuestCompletion(quest, state);
+      for (const objectiveId of result.completedObjectiveIds) {
+        updateQuestObjective(quest.id, objectiveId, true);
+      }
+
+      if (!result.isComplete) return;
+
+      completingQuestRef.current = quest.id;
+      completeQuest(quest.id);
+      setCommandOutput(`[SUCCESS] Quest Complete! +${quest.rewards.xp} XP`);
+
+      const completionDialogId = COMPLETION_DIALOG_BY_QUEST[quest.id];
+      if (completionDialogId) {
+        // Directly open the completion node — avoid the handleNPCClick + choice race
+        // that previously reopened the Sage intro and restarted quest 1.
+        setTimeout(() => showKubeSageDialog(completionDialogId), 300);
+      }
+    },
+    [completeQuest, showKubeSageDialog, updateQuestObjective]
+  );
 
   // Execute kubectl command
   const executeCommand = async (command: string) => {
-    // Add to history
     setCommandHistory((prev) => {
       const newHistory = [...prev, command];
-      // Keep only last 50 commands
       return newHistory.slice(-50);
     });
 
@@ -180,7 +285,6 @@ export default function NamespaceForest() {
       const result = await api.executeKubectl(command);
 
       if (result.exitCode !== 0) {
-        // Translate error to friendly message
         const formatted = formatError(result.output);
         setErrorDetails(formatted);
         setCommandOutput(result.output);
@@ -189,12 +293,16 @@ export default function NamespaceForest() {
         setErrorDetails(null);
       }
 
-      // Check if command advances quest objectives
-      if (activeQuest) {
-        checkQuestProgress(command, result);
+      const quest = useGameStore.getState().activeQuest;
+      if (quest) {
+        const objectiveId = evaluateCommandObjective(quest.id, command, result.exitCode);
+        if (objectiveId) {
+          updateQuestObjective(quest.id, objectiveId, true);
+        }
       }
 
-      await loadClusterState();
+      const state = await loadClusterState();
+      finishQuestIfComplete(state);
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       const formatted = formatError(errorMessage);
@@ -220,12 +328,9 @@ export default function NamespaceForest() {
       setShowYAMLEditor(false);
       setErrorDetails(null);
 
-      // Check if this completes any quest objectives
-      await loadClusterState();
-
-      if (activeQuest) {
-        setTimeout(() => checkQuestCompletion(), 1000);
-      }
+      // Use the freshly loaded state — do not rely on a stale closure
+      const state = await loadClusterState();
+      finishQuestIfComplete(state);
     } catch (error: any) {
       const errorMessage = error.message || String(error);
       const formatted = formatError(errorMessage);
@@ -233,102 +338,6 @@ export default function NamespaceForest() {
       setCommandOutput(`Error: ${errorMessage}`);
     } finally {
       setIsLoading(false);
-    }
-  };
-
-  // Check quest progress based on commands
-  const checkQuestProgress = (command: string, result: any) => {
-    if (!activeQuest) return;
-
-    // Quest 1: Check namespace examination
-    if (activeQuest.id === "quest1") {
-      if (command.includes("get") && command.includes("pod")) {
-        updateQuestObjective("quest1", "obj1-2", true);
-      }
-    }
-
-    // Quest 2: Check logs examination
-    if (activeQuest.id === "quest2") {
-      if (command.includes("logs")) {
-        updateQuestObjective("quest2", "obj2-2", true);
-      }
-    }
-
-    // Quest 3: Check describe commands
-    if (activeQuest.id === "quest3") {
-      if (command.includes("describe service")) {
-        updateQuestObjective("quest3", "obj3-2", true);
-      }
-      if (command.includes("describe pod")) {
-        updateQuestObjective("quest3", "obj3-3", true);
-      }
-    }
-  };
-
-  // Check if quest is complete
-  const checkQuestCompletion = () => {
-    if (!activeQuest || !clusterState) return;
-
-    let isComplete = false;
-
-    // Quest 1: Pod should be in forest namespace and Running
-    if (activeQuest.id === "quest1") {
-      const pod = clusterState.pods.find((p) => p.metadata.name === "lost-pod");
-      if (pod && pod.metadata.namespace === "forest" && pod.status?.phase === "Running") {
-        isComplete = true;
-        updateQuestObjective("quest1", "obj1-3", true);
-        updateQuestObjective("quest1", "obj1-4", true);
-      }
-    }
-
-    // Quest 2: Treant pod should be Running
-    if (activeQuest.id === "quest2") {
-      const pod = clusterState.pods.find((p) => p.metadata.name === "treant-pod");
-      if (pod && pod.status?.phase === "Running") {
-        isComplete = true;
-        updateQuestObjective("quest2", "obj2-3", true);
-        updateQuestObjective("quest2", "obj2-4", true);
-      }
-    }
-
-    // Quest 3: Service should have matching labels
-    if (activeQuest.id === "quest3") {
-      const service = clusterState.services.find((s) => s.metadata.name === "web-service");
-      const pod = clusterState.pods.find((p) => p.metadata.name === "web-pod");
-
-      if (service && pod) {
-        const podLabels = pod.metadata.labels || {};
-        const serviceSelector = service.spec.selector || {};
-
-        // Check if labels match
-        const labelsMatch = Object.keys(serviceSelector).every(
-          (key) => podLabels[key] === serviceSelector[key]
-        );
-
-        if (labelsMatch && pod.status?.phase === "Running") {
-          isComplete = true;
-          updateQuestObjective("quest3", "obj3-4", true);
-        }
-      }
-    }
-
-    if (isComplete) {
-      setTimeout(() => {
-        completeQuest(activeQuest.id);
-        setCommandOutput(`[SUCCESS] Quest Complete! +${activeQuest.rewards.xp} XP`);
-
-        // Show completion dialog
-        if (activeQuest.id === "quest1") {
-          handleNPCClick(npcs.find((n) => n.id === "kube-sage")!);
-          handleDialogChoice("quest1-complete");
-        } else if (activeQuest.id === "quest2") {
-          handleNPCClick(npcs.find((n) => n.id === "kube-sage")!);
-          handleDialogChoice("quest2-complete");
-        } else if (activeQuest.id === "quest3") {
-          handleNPCClick(npcs.find((n) => n.id === "kube-sage")!);
-          handleDialogChoice("quest3-complete");
-        }
-      }, 500);
     }
   };
 
@@ -408,7 +417,9 @@ export default function NamespaceForest() {
                     npc={npc}
                     onInteract={() => handleNPCClick(npc)}
                     hasQuestIndicator={
-                      npc.id === "kube-sage" && !activeQuest
+                      npc.id === "kube-sage" &&
+                      !activeQuest &&
+                      !player.completedQuests.includes("boss-battle")
                     }
                   />
                 ))}
@@ -683,7 +694,7 @@ export default function NamespaceForest() {
         {activeRift && (
           <TerminalRift
             challenge={activeRift.challenge}
-            onComplete={(score, timeElapsed) => {
+            onComplete={(score) => {
               gainXP(score);
               setAvailableRifts(
                 availableRifts.map((r) =>
@@ -712,7 +723,6 @@ export default function NamespaceForest() {
           isOpen={showSettings}
           onClose={() => {
             setShowSettings(false);
-            // Refresh easy mode state
             setEasyMode(getSettings().easyMode);
           }}
         />

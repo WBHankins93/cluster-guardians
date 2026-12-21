@@ -98,12 +98,93 @@ export const kubeSageDialogTree: Record<string, DialogNode> = {
     id: "quest3-complete",
     text: "You have proven yourself, Guardian. The forest's pods are healthy, namespaces are organized, and services flow freely.\n\nNow... it is time to confront the CrashLoop Treant and end this corruption once and for all!",
     speaker: "Kube Sage",
+    nextNodeId: "boss-intro",
+  },
+  "boss-intro": {
+    id: "boss-intro",
+    text: "The CrashLoop Treant awaits in the heart of the forest. Its container image is corrupted, its init roots fail to establish, and it has no resource limits to stabilize itself.\n\nFix all three problems in its YAML to defeat it.",
+    speaker: "Kube Sage",
     action: {
       type: "start-quest",
       payload: { questId: "boss-battle" },
     },
   },
+  "boss-complete": {
+    id: "boss-complete",
+    text: "The Treant stands calm and Running. The corruption lifts from Namespace Forest. You are a true Cluster Guardian!\n\nWorld 1 complete. Greater challenges await in future sectors...",
+    speaker: "Kube Sage",
+  },
+  // Progressive greetings so talking to the Sage again does not restart quest 1
+  "greet-quest2": {
+    id: "greet-quest2",
+    text: "Welcome back, Guardian. The Lost Pod is home — but the Treant Pod still crashes endlessly. Shall we continue?",
+    speaker: "Kube Sage",
+    choices: [
+      {
+        text: "Continue to the next challenge",
+        nextNodeId: "quest2-intro",
+      },
+    ],
+  },
+  "greet-quest3": {
+    id: "greet-quest3",
+    text: "The Treant Pod runs smoothly now. One networking challenge remains before the boss.",
+    speaker: "Kube Sage",
+    choices: [
+      {
+        text: "Continue to the label challenge",
+        nextNodeId: "quest3-intro",
+      },
+    ],
+  },
+  "greet-boss": {
+    id: "greet-boss",
+    text: "All three forest trials are complete. The CrashLoop Treant awaits when you are ready.",
+    speaker: "Kube Sage",
+    choices: [
+      {
+        text: "Face the CrashLoop Treant",
+        nextNodeId: "boss-intro",
+      },
+    ],
+  },
+  "greet-complete": {
+    id: "greet-complete",
+    text: "Namespace Forest is at peace thanks to you. Rest, explore Terminal Rifts, or prepare for future sectors.",
+    speaker: "Kube Sage",
+  },
+  "active-quest-reminder": {
+    id: "active-quest-reminder",
+    text: "You already have an active mission, Guardian. Check the mission tracker, investigate with kubectl, and apply your fix when ready.",
+    speaker: "Kube Sage",
+  },
 };
+
+/**
+ * Pick the right Kube Sage greeting based on completed quests / active quest.
+ * Never restarts a quest that is already active or completed.
+ */
+export function getKubeSageDialogId(
+  completedQuests: string[],
+  activeQuestId?: string
+): string {
+  if (activeQuestId) {
+    return "active-quest-reminder";
+  }
+  if (completedQuests.includes("boss-battle")) {
+    return "greet-complete";
+  }
+  if (completedQuests.includes("quest3")) {
+    return "greet-boss";
+  }
+  if (completedQuests.includes("quest2")) {
+    return "greet-quest3";
+  }
+  if (completedQuests.includes("quest1")) {
+    return "greet-quest2";
+  }
+  return "intro";
+}
 
 export const lostPodDialog: Record<string, DialogNode> = {
   initial: {
@@ -348,6 +429,50 @@ export const world1Quests: Quest[] = [
     rewards: {
       xp: 150,
       title: "Label Master",
+    },
+    isCompleted: false,
+    isActive: false,
+  },
+  {
+    id: "boss-battle",
+    title: "CrashLoop Treant",
+    description:
+      "Confront the CrashLoop Treant. Fix its corrupted image, broken init container, and missing resource limits.",
+    worldId: "namespace-forest",
+    prerequisites: ["quest1", "quest2", "quest3"],
+    objectives: [
+      {
+        id: "obj-boss-investigate",
+        description: "Inspect the CrashLoop Treant pod",
+        type: "fix-pod",
+        target: "crashloop-treant",
+        isCompleted: false,
+      },
+      {
+        id: "obj-boss-1",
+        description: "Fix the corrupted container image",
+        type: "fix-pod",
+        target: "crashloop-treant",
+        isCompleted: false,
+      },
+      {
+        id: "obj-boss-2",
+        description: "Fix the failing init container command",
+        type: "fix-pod",
+        target: "crashloop-treant",
+        isCompleted: false,
+      },
+      {
+        id: "obj-boss-3",
+        description: "Add CPU and memory resource limits",
+        type: "fix-pod",
+        target: "crashloop-treant",
+        isCompleted: false,
+      },
+    ],
+    rewards: {
+      xp: 300,
+      title: "Treant Slayer",
     },
     isCompleted: false,
     isActive: false,

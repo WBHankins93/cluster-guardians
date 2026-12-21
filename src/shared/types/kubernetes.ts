@@ -23,6 +23,17 @@ export interface Annotations {
   [key: string]: string;
 }
 
+export interface ResourceRequirements {
+  requests?: {
+    memory?: string;
+    cpu?: string;
+  };
+  limits?: {
+    memory?: string;
+    cpu?: string;
+  };
+}
+
 export interface Container {
   name: string;
   image: string;
@@ -30,6 +41,7 @@ export interface Container {
   args?: string[];
   env?: EnvVar[];
   ports?: ContainerPort[];
+  resources?: ResourceRequirements;
 }
 
 export interface EnvVar {
@@ -64,6 +76,7 @@ export interface Pod {
   };
   spec: {
     containers: Container[];
+    initContainers?: Container[];
     restartPolicy?: "Always" | "OnFailure" | "Never";
   };
   status?: {

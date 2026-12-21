@@ -81,6 +81,43 @@ spec:
         'Scenario "unknown-scenario" not found'
       );
     });
+
+    it("should load world1-boss scenario with corrupted treant", () => {
+      simulator.loadScenario("world1-boss");
+      const state = simulator.getState();
+
+      expect(state.pods).toHaveLength(1);
+      expect(state.pods[0].metadata.name).toBe("crashloop-treant");
+      expect(state.pods[0].status?.phase).toBe("ImagePullBackOff");
+      expect(state.pods[0].spec.initContainers?.[0].command).toContain("invalid-command");
+    });
+  });
+
+  describe("quest1 intended fix", () => {
+    it("should replace lost-pod in wrong-namespace when applied to forest", () => {
+      simulator.loadScenario("world1-quest1");
+      expect(simulator.getState().pods).toHaveLength(1);
+      expect(simulator.getState().pods[0].metadata.namespace).toBe("wrong-namespace");
+
+      simulator.applyYAML(`
+apiVersion: v1
+kind: Pod
+metadata:
+  name: lost-pod
+  namespace: forest
+  labels:
+    app: web
+spec:
+  containers:
+    - name: nginx
+      image: nginx:latest
+`);
+
+      const state = simulator.getState();
+      expect(state.pods).toHaveLength(1);
+      expect(state.pods[0].metadata.namespace).toBe("forest");
+      expect(state.pods[0].status?.phase).toBe("Running");
+    });
   });
 
   describe("applyYAML()", () => {
