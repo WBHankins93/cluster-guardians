@@ -30,14 +30,8 @@ import {
   evaluateQuestCompletion,
   evaluateCommandObjective,
 } from "@/shared/lib/questCompletion";
+import { SCENARIO_BY_QUEST, getScenarioToRestore } from "@/shared/lib/questScenarios";
 import { formatError } from "@/lib/errorTranslator";
-
-const SCENARIO_BY_QUEST: Record<string, string> = {
-  quest1: "world1-quest1",
-  quest2: "world1-quest2",
-  quest3: "world1-quest3",
-  "boss-battle": "world1-boss",
-};
 
 const COMPLETION_DIALOG_BY_QUEST: Record<string, string> = {
   quest1: "quest1-complete",
@@ -84,10 +78,78 @@ export default function NamespaceForest() {
   const [easyMode, setEasyMode] = useState(false);
   const completingQuestRef = useRef<string | null>(null);
 
+  const loadClusterState = async (): Promise<ClusterState | null> => {
+    try {
+      const state = await api.getClusterState();
+      setClusterState(state);
+      return state;
+    } catch (error) {
+      console.error("Failed to load cluster state:", error);
+      return null;
+    }
+  };
+
+  const loadScenario = async (scenarioId: string): Promise<ClusterState | null> => {
+    try {
+      const response = await api.loadScenario(scenarioId);
+      setClusterState(response.state);
+      return response.state;
+    } catch (error) {
+      console.error("Failed to load scenario:", error);
+      return null;
+    }
+  };
+
   // Ensure worlds are initialized (needed after persist rehydrate edge cases)
   useEffect(() => {
     initializeWorlds();
   }, [initializeWorlds]);
+
+  // After persisted progress hydrates, restore the active quest's scenario so a
+  // new tab, reload, or backend restart shows matching pods — not an empty cluster.
+  useEffect(() => {
+    let cancelled = false;
+
+    const restoreClusterForSavedProgress = async () => {
+      initializeWorlds();
+      const quest = useGameStore.getState().activeQuest;
+      const scenarioId = getScenarioToRestore(quest?.id);
+
+      try {
+        if (scenarioId) {
+          const response = await api.loadScenario(scenarioId);
+          if (!cancelled) {
+            setClusterState(response.state);
+          }
+        } else {
+          const state = await api.getClusterState();
+          if (!cancelled) {
+            setClusterState(state);
+          }
+        }
+      } catch (error) {
+        console.error("Failed to restore cluster for saved progress:", error);
+      }
+    };
+
+    const run = () => {
+      if (cancelled) return;
+      void restoreClusterForSavedProgress();
+    };
+
+    if (useGameStore.persist.hasHydrated()) {
+      run();
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const unsub = useGameStore.persist.onFinishHydration(run);
+    return () => {
+      cancelled = true;
+      unsub();
+    };
+  }, [initializeWorlds, setClusterState]);
 
   // Update available rifts when quests complete
   useEffect(() => {
@@ -107,31 +169,6 @@ export default function NamespaceForest() {
       setShowTutorial(true);
     }
   }, [showSettings]);
-
-  // Load cluster state on mount
-  useEffect(() => {
-    loadClusterState();
-  }, []);
-
-  const loadClusterState = async (): Promise<ClusterState | null> => {
-    try {
-      const state = await api.getClusterState();
-      setClusterState(state);
-      return state;
-    } catch (error) {
-      console.error("Failed to load cluster state:", error);
-      return null;
-    }
-  };
-
-  const loadScenario = async (scenarioId: string) => {
-    try {
-      const response = await api.loadScenario(scenarioId);
-      setClusterState(response.state);
-    } catch (error) {
-      console.error("Failed to load scenario:", error);
-    }
-  };
 
   const handleDialogAction = useCallback(
     (action: { type: string; payload?: any }) => {
